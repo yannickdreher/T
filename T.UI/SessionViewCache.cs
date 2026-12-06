@@ -9,21 +9,25 @@ using T.UI.Views.Components;
 namespace T.UI;
 
 /// <summary>
-/// Resolves and caches a single <see cref="SessionView"/> per <see cref="SessionViewModel"/>.
-/// FATabView rebuilds the selected tab's content through the implicit data template on every
-/// tab switch; returning the same view instance keeps the live terminal (scrollback and parser
-/// state) alive instead of recreating it each time. Cached views are evicted when the owning
-/// session is disposed.
+/// Resolves and caches a single <see cref="SessionView"/> per <see cref="SessionViewModel"/> for
+/// <see cref="SessionPanesView"/>, so a terminal (scrollback and parser state) survives tab switches
+/// and moves between panes. Cached views are evicted when the owning session is disposed.
 /// </summary>
+/// <remarks>
+/// As a data template it deliberately builds an empty control: FATabView hands the selected session to
+/// its own content presenter in some situations (adding or selecting a tab), even though the tab items
+/// have no content. Giving it the cached view would take that view from its pane (the control "already
+/// has a visual parent"); not matching would let <see cref="ViewLocator"/> build a second terminal.
+/// </remarks>
 public class SessionViewCache : IDataTemplate
 {
     private readonly Dictionary<SessionViewModel, SessionView> _cache = [];
 
-    public Control? Build(object? param)
-    {
-        if (param is not SessionViewModel vm)
-            return null;
+    public Control? Build(object? param) => param is SessionViewModel ? new Panel() : null;
 
+    /// <summary>The one view of <paramref name="vm"/>; only the pane that shows the session may host it.</summary>
+    public SessionView GetView(SessionViewModel vm)
+    {
         if (_cache.TryGetValue(vm, out var cached))
             return cached;
 

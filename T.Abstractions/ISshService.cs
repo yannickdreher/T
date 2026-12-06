@@ -2,22 +2,12 @@ using T.Models;
 
 namespace T.Abstractions;
 
-public interface ISshService : IDisposable
+public interface ISshService : ITerminalConnection
 {
-    bool IsConnected { get; }
     bool IsSftpAvailable { get; }
     string CurrentDirectory { get; }
 
-    /// <summary>Decoded shell output (UTF-8 sequences are never split across events).</summary>
-    event Action<string>? ShellDataReceived;
     event Action<int>? ReconnectAttempt;
-
-    /// <summary>
-    /// Connection state changes. The string is an error description when the
-    /// connection ended because of a failure, and <see langword="null"/> when it
-    /// ended normally (user disconnect, shell exited, connect canceled).
-    /// </summary>
-    event Action<ConnectionStatus, string?>? StatusChanged;
     event Action<TransferInfo>? TransferProgressChanged;
     event Func<Task<SshCredentials?>>? CredentialsRequired;
     event Func<string, Task<SshCredentials?>>? AuthenticationFailed;
@@ -27,13 +17,8 @@ public interface ISshService : IDisposable
     /// <summary>SFTP availability changed (true = usable) with a human readable message.</summary>
     event Action<bool, string>? SftpStatusChanged;
 
-    Task ConnectAsync(CancellationToken cancellationToken = default);
-    void Disconnect();
-
     /// <summary>Aborts a running connect or reconnect attempt and disconnects.</summary>
     void CancelReconnect();
-    void SendInput(string input);
-    void ResizeTerminal(uint columns, uint rows, uint pixelWidth, uint pixelHeight);
     Task<List<RemoteFile>> ListDirectoryAsync(string path, CancellationToken cancellationToken = default);
     Task DownloadFileAsync(string remotePath, string localPath, CancellationToken cancellationToken = default);
     Task UploadFileAsync(string localPath, string remotePath, CancellationToken cancellationToken = default);

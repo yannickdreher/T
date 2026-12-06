@@ -225,8 +225,8 @@ public class SessionPanesView : UserControl
             ActivateCommand.Execute(session);
     }
 
-    private static Control? ViewFor(SessionViewModel session) =>
-        Application.Current?.DataTemplates.OfType<SessionViewCache>().FirstOrDefault()?.Build(session);
+    private static SessionView? ViewFor(SessionViewModel session) =>
+        Application.Current?.DataTemplates.OfType<SessionViewCache>().FirstOrDefault()?.GetView(session);
 
     private static TextBlock EmptyPane()
     {

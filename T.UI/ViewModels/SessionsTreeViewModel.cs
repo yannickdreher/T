@@ -26,6 +26,7 @@ public partial class SessionsTreeViewModel : ViewModelBase
     private readonly ISettingsService? _settingsService;
     private readonly IWindowProvider _windowProvider;
     private readonly IServiceProvider _serviceProvider;
+    private readonly ILocalShellService? _localShells;
 
     private Window? Host => _windowProvider.MainWindow;
 
@@ -69,19 +70,26 @@ public partial class SessionsTreeViewModel : ViewModelBase
         ISessionStorageService storageService,
         ISettingsService settingsService,
         IWindowProvider windowProvider,
-        IServiceProvider serviceProvider)
+        IServiceProvider serviceProvider,
+        ILocalShellService localShells)
     {
         _storageService = storageService;
         _settingsService = settingsService;
         _windowProvider = windowProvider;
         _serviceProvider = serviceProvider;
+        _localShells = localShells;
 
         OpenSessions.CollectionChanged += OnOpenSessionsCollectionChanged;
 
         if (Design.IsDesignMode)
+        {
             LoadDesignTimeData();
+        }
         else
+        {
             _loadTask = LoadAllAsync(showErrors: false);
+            _ = DetectLocalShellsAsync();
+        }
     }
 
     private readonly Task _loadTask = Task.CompletedTask;
@@ -150,6 +158,8 @@ public partial class SessionsTreeViewModel : ViewModelBase
 
         SelectedSession = Sessions[0];
 
+        LoadLocalShellsDesignTimeData();
+
         var designSession = new SessionViewModel(Sessions[0]);
         OpenSessions = [designSession];
         ActiveSession = designSession;
@@ -188,7 +198,8 @@ public partial class SessionsTreeViewModel : ViewModelBase
     {
         if (_settingsService is null) return;
         // One entry per tab: a session that was open twice is reopened twice.
-        _settingsService.Current.General.LastOpenSessionIds = OpenSessions.Select(s => s.Session.Id).ToList();
+        // Local shells are not saved sessions: they are not reopened.
+        _settingsService.Current.General.LastOpenSessionIds = OpenSessions.Where(s => !s.IsLocal).Select(s => s.Session.Id).ToList();
         _settingsService.Current.General.TerminalLayout = Layout;
         _settingsService.Save();
     }
@@ -643,10 +654,17 @@ public partial class SessionsTreeViewModel : ViewModelBase
             return;
 
         var sessionVm = ActivatorUtilities.CreateInstance<SessionViewModel>(_serviceProvider, session);
+        AddTab(sessionVm);
+        await sessionVm.ConnectAsync();
+    }
+
+    /// <summary>Shows a new tab and makes it the active one.</summary>
+    private void AddTab(SessionViewModel sessionVm)
+    {
         sessionVm.SessionClosed += OnSessionClosed;
 
         // "Server", "Server (2)", ...: the lowest number not used by another open tab of this session.
-        var used = OpenSessions.Where(s => s.Session.Id == session.Id).Select(s => s.InstanceNumber).ToHashSet();
+        var used = OpenSessions.Where(s => s.Session.Id == sessionVm.Session.Id).Select(s => s.InstanceNumber).ToHashSet();
         int number = 1;
         while (used.Contains(number)) number++;
         sessionVm.InstanceNumber = number;
@@ -654,8 +672,6 @@ public partial class SessionsTreeViewModel : ViewModelBase
         OpenSessions.Add(sessionVm);
         ActiveSession = sessionVm;
         OnPropertyChanged(nameof(HasOpenSessions));
-
-        await sessionVm.ConnectAsync();
     }
 
     [RelayCommand]
@@ -676,8 +692,12 @@ public partial class SessionsTreeViewModel : ViewModelBase
 
     /// <summary>Opens the session of <paramref name="session"/> once more in a new tab.</summary>
     [RelayCommand]
-    private Task DuplicateSession(SessionViewModel? session) =>
-        session is null ? Task.CompletedTask : ConnectToSessionAsync(session.Session);
+    private Task DuplicateSession(SessionViewModel? session) => session switch
+    {
+        null => Task.CompletedTask,
+        { LocalShell: { } shell } => OpenLocalShellAsync(shell),
+        _ => ConnectToSessionAsync(session.Session)
+    };
 
     [RelayCommand]
     private void CloseOtherSessions(SessionViewModel? keep)
