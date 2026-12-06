@@ -136,7 +136,7 @@ public partial class MainWindow : FAAppWindow
                 // Asks before it drops a live connection.
                 new MenuItem
                 {
-                    Header = "Reconnect",
+                    Header = session.IsLocal ? "Restart" : "Reconnect",
                     Icon = MenuIcon("arrow_clockwise_regular"),
                     Command = session.ReconnectCommand,
                     IsEnabled = !session.IsBusy
@@ -187,6 +187,37 @@ public partial class MainWindow : FAAppWindow
             new MenuItem { Header = "New terminal profile…", Icon = MenuIcon("plug_connected_add_regular"), Command = sessions.NewSessionCommand },
             new Separator()
         };
+        if (sessions.HasLocalShells)
+        {
+            items.AddRange(sessions.LocalShells.Select(shell => OpenShellItem(shell, shell.Name)));
+            var variants = sessions.LocalShells.SelectMany(shell => shell.Variants).ToList();
+            if (variants.Count > 0)
+            {
+                items.Add(new MenuItem
+                {
+                    Header = "Other versions",
+                    Icon = MenuIcon("window_console_regular"),
+                    ItemsSource = variants.Select(shell => OpenShellItem(shell, shell.Name)).ToList()
+                });
+            }
+            var elevated = sessions.LocalShells.Concat(variants).Where(shell => shell.CanRunAsAdministrator).ToList();
+            if (elevated.Count > 0)
+            {
+                items.Add(new MenuItem
+                {
+                    Header = "Run as administrator",
+                    Icon = MenuIcon("shield_regular"),
+                    ItemsSource = elevated.Select(shell => new MenuItem
+                    {
+                        Header = shell.Name,
+                        Icon = LocalShellIcon(shell),
+                        Command = shell.OpenAsAdministratorCommand,
+                        [ToolTip.TipProperty] = shell.ToolTip
+                    }).ToList()
+                });
+            }
+            items.Add(new Separator());
+        }
         items.AddRange(BuildSessionItems(sessions, parentFolderId: null));
         if (sessions.Sessions.Count == 0)
             items.Add(new MenuItem { Header = "No saved sessions", IsEnabled = false });
@@ -232,6 +263,55 @@ public partial class MainWindow : FAAppWindow
         Application.Current?.TryGetResource(key, null, out var geometry) == true && geometry is Geometry g
             ? new PathIcon { Data = g, Width = 14, Height = 14 }
             : null;
+
+    /// <summary>Drop-down of a shell button on the welcome screen: the shell and its other architectures.</summary>
+    /// <remarks>
+    /// Built before it is opened: a menu flyout without items does not open at all, so filling it in
+    /// its Opening event leaves the arrow dead. The shells and their variants are known by then.
+    /// </remarks>
+    private void OnLocalShellButtonLoaded(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not SplitButton { DataContext: LocalShellItem shell } button) return;
+
+        var flyout = new MenuFlyout { ItemsSource = LocalShellMenu(shell), Placement = PlacementMode.BottomEdgeAlignedLeft };
+        // Again on every opening: the program icons are read after the buttons appeared.
+        flyout.Opening += (_, _) => flyout.ItemsSource = LocalShellMenu(shell);
+        button.Flyout = flyout;
+    }
+
+    private static List<Control> LocalShellMenu(LocalShellItem shell)
+    {
+
+        var items = new List<Control> { OpenShellItem(shell, "Open in a new tab") };
+        if (shell.CanRunAsAdministrator) items.Add(AdministratorItem(shell, "Run as administrator"));
+        foreach (var variant in shell.Variants)
+        {
+            var architecture = variant.Profile.ArchitectureName;
+            items.Add(new Separator());
+            items.Add(OpenShellItem(variant, $"Open {architecture} version in a new tab"));
+            if (variant.CanRunAsAdministrator) items.Add(AdministratorItem(variant, $"Run {architecture} version as administrator"));
+        }
+        return items;
+    }
+
+    private static MenuItem OpenShellItem(LocalShellItem shell, string header) => new()
+    {
+        Header = header,
+        Icon = LocalShellIcon(shell),
+        Command = shell.OpenCommand,
+        [ToolTip.TipProperty] = shell.ToolTip
+    };
+
+    private static MenuItem AdministratorItem(LocalShellItem shell, string header) => new()
+    {
+        Header = header,
+        Icon = MenuIcon("shield_regular"),
+        Command = shell.OpenAsAdministratorCommand,
+        [ToolTip.TipProperty] = shell.ToolTip
+    };
+
+    private static Control? LocalShellIcon(LocalShellItem shell) =>
+        shell.Icon is { } icon ? new Image { Source = icon, Width = 16, Height = 16 } : MenuIcon("window_console_regular");
 
     private static Image FolderIcon() => new() { Source = FileIcons.GetFolder(16), Width = 16, Height = 16 };
 }

@@ -120,7 +120,7 @@
                                     Content is null on purpose: without it the tab view shows the session itself as
                                     the tab's content, which resolves to the SessionView that already sits in a pane.
                                 -->
-                                <ui:FATabViewItem Content="{x:Null}" ToolTip.Tip="{Binding Session.Address}">
+                                <ui:FATabViewItem Content="{x:Null}" ToolTip.Tip="{Binding TabToolTip}">
                                     <ui:FATabViewItem.Header>
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <Ellipse Classes="status"
@@ -212,7 +212,7 @@
                         <TextBlock HorizontalAlignment="Center"
                                    FontSize="13"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   Text="Double-click a session in the sidebar to connect, or create a new one." />
+                                   Text="{Binding SessionsTree.WelcomeHint}" />
                         <Button Margin="0,8,0,0"
                                 Padding="16,6"
                                 HorizontalAlignment="Center"
@@ -223,6 +223,62 @@
                                 <TextBlock Text="New terminal profile" />
                             </StackPanel>
                         </Button>
+                        <!--
+                            Shells installed on this computer, one button each: a click opens a tab, the arrow
+                            offers "as administrator" (a window of its own, see LocalShellService) and the other
+                            architectures. A shell with nothing more to offer gets a plain button.
+                        -->
+                        <ItemsControl HorizontalAlignment="Center"
+                                      IsVisible="{Binding SessionsTree.HasLocalShells}"
+                                      ItemsSource="{Binding SessionsTree.LocalShells}">
+                            <ItemsControl.Resources>
+                                <DataTemplate x:Key="LocalShellButtonContent" x:DataType="vm:LocalShellItem">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Panel VerticalAlignment="Center">
+                                            <!--  The program's own icon (as in Explorer); the generic one until it is read  -->
+                                            <Image Width="16"
+                                                   Height="16"
+                                                   IsVisible="{Binding Icon, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                                   RenderOptions.BitmapInterpolationMode="HighQuality"
+                                                   Source="{Binding Icon}" />
+                                            <PathIcon Classes="small"
+                                                      Data="{StaticResource window_console_regular}"
+                                                      IsVisible="{Binding Icon, Converter={x:Static ObjectConverters.IsNull}}" />
+                                        </Panel>
+                                        <TextBlock Text="{Binding Name}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.Resources>
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel HorizontalAlignment="Center"
+                                               ItemSpacing="8"
+                                               LineSpacing="8" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:LocalShellItem">
+                                    <Panel>
+                                        <!--  The drop-down is built in MainWindow.axaml.cs  -->
+                                        <SplitButton Padding="12,6"
+                                                     AutomationProperties.Name="{Binding Name}"
+                                                     Command="{Binding OpenCommand}"
+                                                     Content="{Binding}"
+                                                     ContentTemplate="{StaticResource LocalShellButtonContent}"
+                                                     IsVisible="{Binding HasMenu}"
+                                                     Loaded="OnLocalShellButtonLoaded"
+                                                     ToolTip.Tip="{Binding ToolTip}" />
+                                        <Button Padding="12,6"
+                                                AutomationProperties.Name="{Binding Name}"
+                                                Command="{Binding OpenCommand}"
+                                                Content="{Binding}"
+                                                ContentTemplate="{StaticResource LocalShellButtonContent}"
+                                                IsVisible="{Binding !HasMenu}"
+                                                ToolTip.Tip="{Binding ToolTip}" />
+                                    </Panel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                         <Border Margin="0,16,0,0"
                                 Padding="16,10"
                                 HorizontalAlignment="Center"

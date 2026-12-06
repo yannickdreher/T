@@ -25,8 +25,11 @@ public partial class SessionViewModel : ViewModelBase, IDisposable
 {
     private static readonly TimeSpan AutoUploadDebounce = TimeSpan.FromMilliseconds(600);
 
+    // The shell of this tab: the SSH connection, or a local console program (then _sshService is null).
+    private ITerminalConnection? _connection;
     private ISshService? _sshService;
     private readonly ISshManager? _sshManager;
+    private readonly ILocalShellService? _localShells;
     private readonly ISessionStorageService? _storageService;
     private readonly ISettingsService? _settingsService;
     private readonly IWindowProvider? _windowProvider;
@@ -139,6 +142,22 @@ public partial class SessionViewModel : ViewModelBase, IDisposable
     /// <summary>"Server", or "Server (2)" when the same session is open more than once.</summary>
     public string TabTitle => InstanceNumber > 1 ? $"{Session.Name} ({InstanceNumber})" : Session.Name;
 
+    /// <summary>The local console program this tab runs instead of an SSH connection.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLocal), nameof(IsRemote), nameof(TabToolTip))]
+    private LocalShellProfile? _localShell;
+
+    /// <summary>The tab runs a program on this computer: there are no files or system monitor of a server.</summary>
+    public bool IsLocal => LocalShell is not null;
+
+    public bool IsRemote => !IsLocal;
+
+    /// <summary>"user@host" of the server, or the version and path of the local program.</summary>
+    public string TabToolTip => LocalShell is { } shell ? $"{shell.Description}\n{shell.ExecutablePath}" : Session.Address;
+
+    /// <summary>What the tab shows while its shell starts.</summary>
+    private string StartingMessage => IsLocal ? $"Starting {Session.Name}..." : $"Connecting to {Session.Host}...";
+
     public event Action<string>? OutputReceived;
     public event Action<SessionViewModel>? SessionClosed;
 
@@ -179,6 +198,7 @@ public partial class SessionViewModel : ViewModelBase, IDisposable
     public SessionViewModel(
         SshSession session,
         ISshManager sshManager,
+        ILocalShellService localShells,
         ISessionStorageService storageService,
         ISettingsService settingsService,
         IWindowProvider windowProvider,
@@ -186,6 +206,7 @@ public partial class SessionViewModel : ViewModelBase, IDisposable
     {
         _session = session;
         _sshManager = sshManager;
+        _localShells = localShells;
         _storageService = storageService;
         _settingsService = settingsService;
         _windowProvider = windowProvider;
@@ -202,6 +223,8 @@ public partial class SessionViewModel : ViewModelBase, IDisposable
     {
         if (e.PropertyName == nameof(SshSession.Name))
             OnPropertyChanged(nameof(TabTitle));
+        else if (e.PropertyName == nameof(SshSession.Address))
+            OnPropertyChanged(nameof(TabToolTip));
     }
 
     private void LoadDesignTimeData()
@@ -277,10 +300,10 @@ public partial class SessionViewModel : ViewModelBase, IDisposable
         _terminalPixelWidth = pixelWidth;
         _terminalPixelHeight = pixelHeight;
         _terminalSizeInitialized = true;
-        _sshService?.ResizeTerminal(columns, rows, pixelWidth, pixelHeight);
+        _connection?.ResizeTerminal(columns, rows, pixelWidth, pixelHeight);
     }
 
-    public void SendTerminalInput(string text = "") => _sshService?.SendInput(text);
+    public void SendTerminalInput(string text = "") => _connection?.SendInput(text);
 
     private void WriteToTerminal(string text) => OutputReceived?.Invoke(text);
 
@@ -304,7 +327,7 @@ public partial class SessionViewModel : ViewModelBase, IDisposable
 
         ConnectionError = null;
         ShowOverlay = true;
-        OverlayMessage = $"Connecting to {Session.Host}...";
+        OverlayMessage = StartingMessage;
 
         // Give the terminal a moment to report its real size so the PTY starts with it.
         for (int i = 0; i < 10 && !_terminalSizeInitialized; i++)
@@ -348,10 +371,13 @@ public partial class SessionViewModel : ViewModelBase, IDisposable
         if (IsConnected)
         {
             if (Host is not { } owner) return;
-            if (!await DialogService.ConfirmAsync(owner, "Reconnect",
+            bool confirmed = IsLocal
+                ? await DialogService.ConfirmAsync(owner, "Restart",
+                    $"End {Session.Name} and start it again? Programs running in this terminal end.", "Restart")
+                : await DialogService.ConfirmAsync(owner, "Reconnect",
                     $"Close the connection to {Session.Address} and connect again? Programs running in this terminal end.",
-                    "Reconnect"))
-                return;
+                    "Reconnect");
+            if (!confirmed) return;
         }
 
         ConnectionError = null;
@@ -372,14 +398,25 @@ public partial class SessionViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void CloseSession() => SessionClosed?.Invoke(this);
 
-    [RelayCommand] public void Disconnect() => _sshService?.Disconnect();
+    [RelayCommand] public void Disconnect() => _connection?.Disconnect();
     [RelayCommand] private void CancelReconnect() => _sshService?.CancelReconnect();
 
-    /// <summary>Creates the SSH service once per tab and wires its events (marshaled to the UI thread).</summary>
-    private ISshService EnsureService()
+    /// <summary>Creates the connection once per tab and wires its events (marshaled to the UI thread).</summary>
+    private ITerminalConnection EnsureService()
     {
+        if (_connection != null)
+            return _connection;
         if (_sshService != null)
-            return _sshService;
+            return _connection = _sshService;
+
+        if (LocalShell is { } shell)
+        {
+            if (_localShells is null)
+                throw new InvalidOperationException("ILocalShellService is not available.");
+            var local = _localShells.Create(shell, _terminalColumns, _terminalRows);
+            AttachShellHandlers(local);
+            return _connection = local;
+        }
 
         if (_sshManager is null)
             throw new InvalidOperationException("ISshManager is not available.");
@@ -387,12 +424,7 @@ public partial class SessionViewModel : ViewModelBase, IDisposable
         var service = _sshManager.Create(Session, _terminalColumns, _terminalRows, _terminalPixelWidth, _terminalPixelHeight);
 
         AttachAuthenticationHandlers(service);
-
-        service.ShellDataReceived += output =>
-            Dispatcher.UIThread.Post(() => { if (!_disposed) WriteToTerminal(output); });
-
-        service.StatusChanged += (status, error) =>
-            Dispatcher.UIThread.Post(() => OnConnectionStatusChanged(status, error));
+        AttachShellHandlers(service);
 
         service.SftpStatusChanged += (available, message) =>
             Dispatcher.UIThread.Post(() => _ = OnSftpStatusChangedAsync(available, message));
@@ -410,7 +442,16 @@ public partial class SessionViewModel : ViewModelBase, IDisposable
         });
 
         _sshService = service;
-        return service;
+        return _connection = service;
+    }
+
+    private void AttachShellHandlers(ITerminalConnection connection)
+    {
+        connection.ShellDataReceived += output =>
+            Dispatcher.UIThread.Post(() => { if (!_disposed) WriteToTerminal(output); });
+
+        connection.StatusChanged += (status, error) =>
+            Dispatcher.UIThread.Post(() => OnConnectionStatusChanged(status, error));
     }
 
     private void OnConnectionStatusChanged(ConnectionStatus status, string? error)
@@ -426,7 +467,7 @@ public partial class SessionViewModel : ViewModelBase, IDisposable
                 // The connection state is shown on the left of the status bar; the
                 // message area is for action results and errors only.
                 StatusMessage = string.Empty;
-                OverlayMessage = $"Connecting to {Session.Host}...";
+                OverlayMessage = StartingMessage;
                 FileExplorerStatus = "Connecting...";
                 break;
 
@@ -1370,7 +1411,12 @@ public partial class SessionViewModel : ViewModelBase, IDisposable
             if (_sshManager != null) _sshManager.Release(_sshService);
             else _sshService.Dispose();
         }
+        else
+        {
+            _connection?.Dispose();
+        }
         _sshService = null;
+        _connection = null;
 
         ConnectionStatus = ConnectionStatus.Disconnected;
         GC.SuppressFinalize(this);

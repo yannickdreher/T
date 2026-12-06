@@ -22,6 +22,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IStepCertificateService, StepCertificateService>();
         services.AddSingleton<IUpdateService, UpdateService>();
         services.AddSingleton<ISshManager, SshManager>();
+        services.AddSingleton<ILocalShellService, LocalShellService>();
         services.AddSingleton<IWindowProvider, WindowProvider>();
 
         // ── ViewModels ──
