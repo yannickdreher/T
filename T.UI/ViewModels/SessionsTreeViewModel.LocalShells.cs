@@ -13,10 +13,20 @@ namespace T.UI.ViewModels;
 
 public partial class SessionsTreeViewModel
 {
-    /// <summary>Console programs installed on this computer, native architecture first (empty on other systems).</summary>
+    /// <summary>
+    /// Console programs installed on this computer, native architecture first. Local shells are a Windows
+    /// feature: on other systems the list stays empty and nothing of it is shown.
+    /// </summary>
     public ObservableCollection<LocalShellItem> LocalShells { get; } = [];
 
-    [ObservableProperty] private bool _hasLocalShells;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WelcomeHint))]
+    private bool _hasLocalShells;
+
+    /// <summary>The welcome screen's hint; it mentions local shells only where they are offered.</summary>
+    public string WelcomeHint => HasLocalShells
+        ? "Double-click a session in the sidebar to connect, create a new one, or open a shell on this computer."
+        : "Double-click a session in the sidebar to connect, or create a new one.";
 
     /// <summary>
     /// T runs without administrator rights: "as administrator" opens an elevated window of its own.
@@ -26,7 +36,7 @@ public partial class SessionsTreeViewModel
 
     private async Task DetectLocalShellsAsync()
     {
-        if (_localShells is null) return;
+        if (_localShells is null || !OperatingSystem.IsWindows()) return;
         try
         {
             foreach (var shell in await _localShells.DetectShellsAsync())

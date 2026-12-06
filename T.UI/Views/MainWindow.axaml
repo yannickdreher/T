@@ -212,7 +212,7 @@
                         <TextBlock HorizontalAlignment="Center"
                                    FontSize="13"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   Text="Double-click a session in the sidebar to connect, create a new one, or open a shell on this computer." />
+                                   Text="{Binding SessionsTree.WelcomeHint}" />
                         <Button Margin="0,8,0,0"
                                 Padding="16,6"
                                 HorizontalAlignment="Center"
